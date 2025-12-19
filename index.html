@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Air Canvas Pro | 3D Graphing Engine</title>
+    <link rel="stylesheet" href="style.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/12.4.0/math.js"></script>
+</head>
+<body>
+    <div id="ui-wrapper">
+        <header>
+            <h1>AIR CANVAS <span style="color:#00f2ff">PRO</span></h1>
+            <div id="status">
+                <div class="status-indicator"></div> 
+                <span id="status-text">SYSTEM READY</span>
+            </div>
+        </header>
+
+        <div id="toolbar">
+            <div class="tool-section">
+                <div class="label">TOOLS</div>
+                <button class="tool-btn active" id="tool-draw" data-mode="draw">🖌 DRAW</button>
+                <button class="tool-btn" id="tool-cube" data-mode="cube">⬛ CUBE</button>
+                <button class="tool-btn" id="tool-sphere" data-mode="sphere">● SPHERE</button>
+                <button class="tool-btn" id="tool-cone" data-mode="cone">▲ CONE</button>
+            </div>
+
+            <div class="tool-section">
+                <div class="label">3D GRAPHING (z = ...)</div>
+                <input type="text" id="eq-input" class="eq-input" placeholder="sin(x) + cos(y)" value="sin(x) * cos(y)">
+                <button class="tool-btn" id="btn-plot" style="margin-top:5px; color:#00ff88; border-color:#00ff88">📈 PLOT GRAPH</button>
+            </div>
+
+            <div class="tool-section">
+                <div class="label">STROKE / SIZE</div>
+                <input type="range" id="size-slider" min="0.5" max="5" step="0.1" value="1.0">
+                <span id="size-val">1.0x</span>
+            </div>
+
+            <div class="tool-section">
+                <div class="label">COLORS</div>
+                <div class="palette">
+                    <div class="color-swatch active" style="background:#00f2ff" data-col="0x00f2ff"></div>
+                    <div class="color-swatch" style="background:#ff0055" data-col="0xff0055"></div>
+                    <div class="color-swatch" style="background:#00ff88" data-col="0x00ff88"></div>
+                    <div class="color-swatch" style="background:#ffaa00" data-col="0xffaa00"></div>
+                </div>
+            </div>
+            
+            <button id="btn-clear" class="danger-btn">CLEAR SCENE</button>
+        </div>
+
+        <div id="physics-panel">
+            <div class="panel-header">VOLUME ANALYSIS</div>
+            <div id="volume-list">
+                <div class="empty-msg">No objects in scene</div>
+            </div>
+            <div class="total-row">
+                <span>TOTAL VOLUME:</span>
+                <span id="total-volume" style="color:var(--cyan)">0.00 units³</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="camera-container">
+        <video id="webcam" autoplay playsinline></video>
+        <div class="overlay-grid"></div>
+    </div>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <script type="module" src="main.js"></script>
+</body>
+</html>
