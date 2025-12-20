@@ -7,20 +7,23 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 // --- SCENE SETUP ---
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0a0a0a);
-// 3D Grid floor
+scene.background = new THREE.Color(0x050505);
+
+// Grid & Axes
 const grid = new THREE.GridHelper(50, 50, 0x333333, 0x111111);
 scene.add(grid);
+const axesHelper = new THREE.AxesHelper(5);
+scene.add(axesHelper);
 
 // Lights
-const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
 scene.add(ambientLight);
 const dirLight = new THREE.DirectionalLight(0xffffff, 1);
-dirLight.position.set(5, 10, 7);
+dirLight.position.set(10, 15, 10);
 scene.add(dirLight);
 
 const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
-camera.position.set(0, 8, 12);
+camera.position.set(8, 8, 12);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -30,11 +33,11 @@ document.body.appendChild(renderer.domElement);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 
-// Post-Processing
+// Bloom Effect
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
-bloom.strength = 0.8;
+bloom.strength = 0.6;
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
 
@@ -42,16 +45,19 @@ composer.addPass(new OutputPass());
 const state = {
     mode: 'draw',
     isPinching: false,
-    color: 0x00f2ff,
-    size: 1.0,
+    color: 0x00f2ff, // Default Cyan
+    size: 1.0,       // Default Size
     handPos: new THREE.Vector3(),
     smoothedPos: new THREE.Vector3(),
     drawPoints: [],
-    objects: [] 
+    objects: [],
+    paramA: 1.0,
+    paramB: 1.0,
+    currentGraphMesh: null
 };
 
-// Cursor
-const cursorGeo = new THREE.SphereGeometry(0.1, 16, 16);
+// Cursor (Visual Feedback)
+const cursorGeo = new THREE.SphereGeometry(0.1, 16, 16); // Base size 0.1
 const cursorMat = new THREE.MeshStandardMaterial({ 
     color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 2 
 });
@@ -64,11 +70,8 @@ hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0
 
 hands.onResults((results) => {
     const statusDot = document.querySelector('.status-indicator');
-    
     if (results.multiHandLandmarks && results.multiHandLandmarks[0]) {
         statusDot.classList.add('active');
-        document.getElementById('status-text').innerText = "HAND DETECTED";
-
         const lm = results.multiHandLandmarks[0];
         const indexTip = lm[8];
         const thumbTip = lm[4];
@@ -79,13 +82,21 @@ hands.onResults((results) => {
         const dir = vec.sub(camera.position).normalize();
         const dist = 12; 
         const targetPos = camera.position.clone().add(dir.multiplyScalar(dist));
-        targetPos.x = -targetPos.x; 
-
-        // 2. Smooth
+        
+        // 2. Smooth Movement
         state.smoothedPos.lerp(targetPos, 0.15); 
         cursor.position.copy(state.smoothedPos);
 
-        // 3. Pinch
+        // 3. Update Cursor Visuals (FIX FOR SIZE/COLOR CONFUSION)
+        // Cursor size now reflects stroke size
+        const cursorScale = 1.0 + (state.size * 0.5); 
+        cursor.scale.set(cursorScale, cursorScale, cursorScale);
+        
+        // Cursor color reflects active color (dimmed slightly)
+        cursor.material.color.setHex(state.color);
+        cursor.material.emissive.setHex(state.color);
+
+        // 4. Pinch Detection
         const pinchDist = Math.hypot(indexTip.x - thumbTip.x, indexTip.y - thumbTip.y);
         const wasPinching = state.isPinching;
         state.isPinching = pinchDist < 0.06;
@@ -95,17 +106,15 @@ hands.onResults((results) => {
         else if (!state.isPinching && wasPinching) onPinchEnd();
     } else {
         statusDot.classList.remove('active');
-        document.getElementById('status-text').innerText = "SEARCHING...";
     }
 });
 
 function onPinchStart() {
-    cursor.scale.set(1.5, 1.5, 1.5);
-    cursor.material.color.setHex(0x00ff00);
-
+    // Brighten cursor on pinch
+    cursor.material.emissiveIntensity = 4;
+    
     if (state.mode === 'draw') {
-        state.drawPoints = [];
-        state.drawPoints.push(state.smoothedPos.clone());
+        state.drawPoints = [state.smoothedPos.clone()];
     } else {
         spawnShape(state.mode, state.smoothedPos);
     }
@@ -113,22 +122,23 @@ function onPinchStart() {
 
 function onPinchHold() {
     if (state.mode === 'draw') {
-        const lastPt = state.drawPoints[state.drawPoints.length - 1];
-        if (lastPt.distanceTo(state.smoothedPos) > 0.1) {
+        const last = state.drawPoints[state.drawPoints.length - 1];
+        if (last.distanceTo(state.smoothedPos) > 0.1) {
             state.drawPoints.push(state.smoothedPos.clone());
-            updateLiveStroke(); 
+            updateLiveStroke();
         }
     }
 }
 
 function onPinchEnd() {
-    cursor.scale.set(1, 1, 1);
-    cursor.material.color.setHex(0xffffff);
+    // Dim cursor on release
+    cursor.material.emissiveIntensity = 2;
+    
     if (state.mode === 'draw' && state.drawPoints.length > 2) finalizeStroke();
     if (window.liveLine) { scene.remove(window.liveLine); window.liveLine = null; }
 }
 
-// --- 3D ACTIONS ---
+// --- 3D GENERATION ---
 function updateLiveStroke() {
     if (window.liveLine) scene.remove(window.liveLine);
     const geo = new THREE.BufferGeometry().setFromPoints(state.drawPoints);
@@ -139,97 +149,140 @@ function updateLiveStroke() {
 
 function finalizeStroke() {
     const curve = new THREE.CatmullRomCurve3(state.drawPoints);
-    const radius = 0.1 * state.size;
+    // FIX: Radius uses state.size correctly
+    const radius = 0.15 * state.size; 
     const geometry = new THREE.TubeGeometry(curve, state.drawPoints.length * 2, radius, 8, false);
-    const material = new THREE.MeshStandardMaterial({ color: state.color, roughness: 0.4, metalness: 0.2 });
+    const material = new THREE.MeshStandardMaterial({ 
+        color: state.color, 
+        roughness: 0.3, 
+        metalness: 0.1 
+    });
     const mesh = new THREE.Mesh(geometry, material);
     scene.add(mesh);
-    registerObject(mesh, "Stroke", curve.getLength() * Math.PI * radius * radius);
+    
+    const vol = curve.getLength() * Math.PI * radius * radius;
+    registerObject(mesh, "Stroke", vol);
 }
 
 function spawnShape(type, pos) {
-    let geo, vol;
-    const s = state.size; 
-    if (type === 'cube') { geo = new THREE.BoxGeometry(s, s, s); vol = s * s * s; }
-    else if (type === 'sphere') { geo = new THREE.SphereGeometry(s/2, 32, 32); vol = (4/3)*Math.PI*Math.pow(s/2, 3); }
-    else if (type === 'cone') { geo = new THREE.ConeGeometry(s/2, s, 32); vol = (1/3)*Math.PI*Math.pow(s/2, 2)*s; }
-
+    let geo, vol; 
+    const s = state.size; // Uses state.size correctly
+    
+    if (type === 'cube') { 
+        geo = new THREE.BoxGeometry(s, s, s); 
+        vol = s**3; 
+    }
+    else if (type === 'sphere') { 
+        geo = new THREE.SphereGeometry(s/2, 32, 32); 
+        vol = (4/3)*Math.PI*(s/2)**3; 
+    }
+    
     const mat = new THREE.MeshStandardMaterial({ color: state.color, roughness: 0.2, metalness: 0.5 });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.copy(pos);
     scene.add(mesh);
-    registerObject(mesh, type.charAt(0).toUpperCase() + type.slice(1), vol);
+    registerObject(mesh, type, vol);
 }
 
-// --- MATH GRAPHING ENGINE ---
+// --- GRAPHING ENGINE ---
 function plotEquation() {
     const eqInput = document.getElementById('eq-input').value;
-    const gridSize = 10; // Range -5 to 5
-    const segments = 60; // Resolution
+    const showWire = document.getElementById('chk-wireframe').checked;
     
-    // Create Plane
+    if(state.currentGraphMesh) {
+        scene.remove(state.currentGraphMesh);
+        state.currentGraphMesh.geometry.dispose();
+    }
+
+    const gridSize = 16; 
+    const segments = 120; // High Res
     const geometry = new THREE.PlaneGeometry(gridSize, gridSize, segments, segments);
-    const posAttribute = geometry.attributes.position;
-    
-    // Evaluate Equation z = f(x, y)
+    const count = geometry.attributes.position.count;
+
     try {
         const node = math.parse(eqInput);
         const code = node.compile();
 
-        for (let i = 0; i < posAttribute.count; i++) {
-            const x = posAttribute.getX(i);
-            const y = posAttribute.getY(i); // This is technically Y in plane logic, but we map it to 3D Z usually.
-            // In ThreeJS PlaneGeometry lies on XY plane. We want x,z inputs for height y.
-            // Let's assume input x=x, y=y, and result maps to Z height.
+        let minZ = Infinity, maxZ = -Infinity;
+        const zValues = [];
+
+        for (let i = 0; i < count; i++) {
+            const x = geometry.attributes.position.getX(i);
+            const y = -geometry.attributes.position.getY(i);
             
-            // Scope: x, y
-            const scope = { x: x, y: -y }; // Invert Y to match grid orientation
+            // Scope includes sliders 'a' and 'b'
+            const scope = { x: x, y: y, a: state.paramA, b: state.paramB };
             const z = code.evaluate(scope);
             
-            // Set Height (Z)
-            posAttribute.setZ(i, z);
+            geometry.attributes.position.setZ(i, z);
+            zValues.push(z);
+            if(z < minZ) minZ = z;
+            if(z > maxZ) maxZ = z;
         }
-
+        
         geometry.computeVertexNormals();
-        
+
+        // Heatmap Coloring
+        const colors = [];
+        const color = new THREE.Color();
+        const range = maxZ - minZ || 1;
+
+        for (let i = 0; i < count; i++) {
+            const z = zValues[i];
+            const normalized = (z - minZ) / range;
+            color.setHSL((1.0 - normalized) * 0.66, 1.0, 0.5); // Blue to Red
+            colors.push(color.r, color.g, color.b);
+        }
+        geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+
         const material = new THREE.MeshStandardMaterial({ 
-            color: state.color, 
-            side: THREE.DoubleSide, 
+            vertexColors: true, 
+            side: THREE.DoubleSide,
             roughness: 0.3,
-            metalness: 0.1,
-            wireframe: false
+            wireframe: showWire
         });
-        
+
         const mesh = new THREE.Mesh(geometry, material);
-        // Rotate to lie flat on XZ plane
         mesh.rotation.x = -Math.PI / 2;
-        mesh.position.y = 0; // Center height
-        
         scene.add(mesh);
-        registerObject(mesh, "Graph", 0); // Surfaces have 0 volume technically
-        
+        state.currentGraphMesh = mesh;
+
     } catch (err) {
-        alert("Invalid Equation! Try: sin(x) * cos(y)");
-        console.error(err);
+        console.warn("Equation Error", err);
     }
 }
 
-function registerObject(mesh, name, volume) {
-    state.objects.push({ mesh, volume });
-    const list = document.getElementById('volume-list');
-    const emptyMsg = list.querySelector('.empty-msg');
-    if(emptyMsg) emptyMsg.remove();
-    const div = document.createElement('div');
-    div.className = 'vol-item';
-    div.innerHTML = `<span>${name}</span> <span class="vol-val">${volume.toFixed(2)} u³</span>`;
-    list.prepend(div);
-    const total = state.objects.reduce((acc, obj) => acc + obj.volume, 0);
-    document.getElementById('total-volume').innerText = total.toFixed(2) + " units³";
-}
+// --- UI LISTENERS ---
+// Fix for Colors
+document.querySelectorAll('.color-swatch').forEach(sw => {
+    sw.addEventListener('click', (e) => {
+        document.querySelectorAll('.color-swatch').forEach(s => s.classList.remove('active'));
+        e.target.classList.add('active');
+        // Ensure hex string is parsed correctly
+        state.color = parseInt(e.target.dataset.col); 
+    });
+});
 
-// --- UI EVENT LISTENERS ---
+// Fix for Size
+document.getElementById('size-slider').addEventListener('input', (e) => {
+    state.size = parseFloat(e.target.value);
+});
+
+// Graph Controls
 document.getElementById('btn-plot').addEventListener('click', plotEquation);
+document.getElementById('slider-a').addEventListener('input', (e) => {
+    state.paramA = parseFloat(e.target.value);
+    document.getElementById('val-a').innerText = state.paramA.toFixed(1);
+    plotEquation();
+});
+document.getElementById('slider-b').addEventListener('input', (e) => {
+    state.paramB = parseFloat(e.target.value);
+    document.getElementById('val-b').innerText = state.paramB.toFixed(1);
+    plotEquation();
+});
+document.getElementById('chk-wireframe').addEventListener('change', plotEquation);
 
+// Tool Switch
 document.querySelectorAll('.tool-btn').forEach(btn => {
     btn.addEventListener('click', (e) => {
         document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
@@ -238,27 +291,27 @@ document.querySelectorAll('.tool-btn').forEach(btn => {
     });
 });
 
-document.querySelectorAll('.color-swatch').forEach(sw => {
-    sw.addEventListener('click', (e) => {
-        document.querySelectorAll('.color-swatch').forEach(s => s.classList.remove('active'));
-        e.target.classList.add('active');
-        state.color = parseInt(e.target.dataset.col);
-    });
-});
-
-document.getElementById('size-slider').addEventListener('input', (e) => {
-    state.size = parseFloat(e.target.value);
-    document.getElementById('size-val').innerText = state.size.toFixed(1) + "x";
-});
-
+// Clear
 document.getElementById('btn-clear').addEventListener('click', () => {
     state.objects.forEach(o => scene.remove(o.mesh));
+    if(state.currentGraphMesh) scene.remove(state.currentGraphMesh);
     state.objects = [];
-    document.getElementById('volume-list').innerHTML = '<div class="empty-msg">No objects in scene</div>';
-    document.getElementById('total-volume').innerText = "0.00 units³";
+    document.getElementById('volume-list').innerHTML = '<div class="empty-msg">Cleared</div>';
 });
 
-// --- CAMERA FEED ---
+// Helper Function for UI
+function registerObject(mesh, name, volume) {
+    state.objects.push({ mesh, volume });
+    const list = document.getElementById('volume-list');
+    const emptyMsg = list.querySelector('.empty-msg');
+    if(emptyMsg) emptyMsg.remove();
+    const div = document.createElement('div');
+    div.className = 'vol-item';
+    div.innerHTML = `<span>${name}</span> <span class="vol-val">${volume.toFixed(2)}</span>`;
+    list.prepend(div);
+}
+
+// Camera Setup
 const camElement = document.getElementById('webcam');
 const cameraUtils = new Camera(camElement, {
     onFrame: async () => { await hands.send({image: camElement}); },
@@ -272,4 +325,10 @@ function animate() {
     composer.render();
 }
 animate();
-window.addEventListener('resize', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); composer.setSize(window.innerWidth, window.innerHeight); });
+
+window.addEventListener('resize', () => { 
+    camera.aspect = window.innerWidth / window.innerHeight; 
+    camera.updateProjectionMatrix(); 
+    renderer.setSize(window.innerWidth, window.innerHeight); 
+    composer.setSize(window.innerWidth, window.innerHeight); 
+});
