@@ -1,334 +1,492 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
-// --- SCENE SETUP ---
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x050505);
-
-// Grid & Axes
-const grid = new THREE.GridHelper(50, 50, 0x333333, 0x111111);
-scene.add(grid);
-const axesHelper = new THREE.AxesHelper(5);
-scene.add(axesHelper);
-
-// Lights
-const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
-scene.add(ambientLight);
-const dirLight = new THREE.DirectionalLight(0xffffff, 1);
-dirLight.position.set(10, 15, 10);
-scene.add(dirLight);
-
-const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
-camera.position.set(8, 8, 12);
-
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.toneMapping = THREE.ReinhardToneMapping;
-document.body.appendChild(renderer.domElement);
-
-const controls = new OrbitControls(camera, renderer.domElement);
-controls.enableDamping = true;
-
-// Bloom Effect
-const composer = new EffectComposer(renderer);
-composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
-bloom.strength = 0.6;
-composer.addPass(bloom);
-composer.addPass(new OutputPass());
-
-// --- APP STATE ---
-const state = {
-    mode: 'draw',
-    isPinching: false,
-    color: 0x00f2ff, // Default Cyan
-    size: 1.0,       // Default Size
-    handPos: new THREE.Vector3(),
-    smoothedPos: new THREE.Vector3(),
-    drawPoints: [],
-    objects: [],
-    paramA: 1.0,
-    paramB: 1.0,
-    currentGraphMesh: null
+// --- CONFIGURATION & STATE ---
+const CONFIG = {
+    gridSize: 50,
+    camStart: new THREE.Vector3(8, 8, 12),
+    bloomStrength: 0.6,
+    mobileThreshold: 768
 };
 
-// Cursor (Visual Feedback)
-const cursorGeo = new THREE.SphereGeometry(0.1, 16, 16); // Base size 0.1
-const cursorMat = new THREE.MeshStandardMaterial({ 
-    color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 2 
-});
-const cursor = new THREE.Mesh(cursorGeo, cursorMat);
-scene.add(cursor);
+const state = {
+    mode: 'draw', // draw, select, cube, sphere
+    isPinching: false,
+    isMouseMode: false,
+    color: 0x00f2ff,
+    size: 1.0,
+    cursorPos: new THREE.Vector3(),
+    drawPoints: [],
+    params: { a: 1.0, b: 1.0 }
+};
 
-// --- HAND TRACKING ---
-const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
-hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.7 });
+// --- MANAGER CLASSES (Architecture) ---
 
-hands.onResults((results) => {
-    const statusDot = document.querySelector('.status-indicator');
-    if (results.multiHandLandmarks && results.multiHandLandmarks[0]) {
-        statusDot.classList.add('active');
-        const lm = results.multiHandLandmarks[0];
-        const indexTip = lm[8];
-        const thumbTip = lm[4];
-
-        // 1. Unproject 2D -> 3D
-        const vec = new THREE.Vector3((indexTip.x * 2) - 1, -(indexTip.y * 2) + 1, 0.5);
-        vec.unproject(camera);
-        const dir = vec.sub(camera.position).normalize();
-        const dist = 12; 
-        const targetPos = camera.position.clone().add(dir.multiplyScalar(dist));
-        
-        // 2. Smooth Movement
-        state.smoothedPos.lerp(targetPos, 0.15); 
-        cursor.position.copy(state.smoothedPos);
-
-        // 3. Update Cursor Visuals (FIX FOR SIZE/COLOR CONFUSION)
-        // Cursor size now reflects stroke size
-        const cursorScale = 1.0 + (state.size * 0.5); 
-        cursor.scale.set(cursorScale, cursorScale, cursorScale);
-        
-        // Cursor color reflects active color (dimmed slightly)
-        cursor.material.color.setHex(state.color);
-        cursor.material.emissive.setHex(state.color);
-
-        // 4. Pinch Detection
-        const pinchDist = Math.hypot(indexTip.x - thumbTip.x, indexTip.y - thumbTip.y);
-        const wasPinching = state.isPinching;
-        state.isPinching = pinchDist < 0.06;
-
-        if (state.isPinching && !wasPinching) onPinchStart();
-        else if (state.isPinching && wasPinching) onPinchHold();
-        else if (!state.isPinching && wasPinching) onPinchEnd();
-    } else {
-        statusDot.classList.remove('active');
+class HistoryManager {
+    constructor(scene) {
+        this.scene = scene;
+        this.undoStack = [];
+        this.redoStack = [];
     }
-});
 
-function onPinchStart() {
-    // Brighten cursor on pinch
-    cursor.material.emissiveIntensity = 4;
-    
-    if (state.mode === 'draw') {
-        state.drawPoints = [state.smoothedPos.clone()];
-    } else {
-        spawnShape(state.mode, state.smoothedPos);
+    add(object) {
+        this.undoStack.push(object);
+        this.redoStack = []; // Clear redo on new action
+    }
+
+    undo() {
+        if (this.undoStack.length === 0) return;
+        const obj = this.undoStack.pop();
+        this.scene.remove(obj);
+        this.redoStack.push(obj);
+    }
+
+    clear() {
+        // Clear scene objects but keep helpers
+        [...this.undoStack, ...this.redoStack].forEach(obj => this.scene.remove(obj));
+        this.undoStack = [];
+        this.redoStack = [];
     }
 }
 
-function onPinchHold() {
+class SceneManager {
+    constructor() {
+        this.scene = new THREE.Scene();
+        this.scene.background = new THREE.Color(0x050505);
+        
+        // Setup Renderer
+        this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.renderer.toneMapping = THREE.ReinhardToneMapping;
+        document.body.appendChild(this.renderer.domElement);
+
+        // Setup Camera
+        this.camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+        this.camera.position.copy(CONFIG.camStart);
+
+        // Setup Helpers
+        this.scene.add(new THREE.GridHelper(CONFIG.gridSize, CONFIG.gridSize, 0x333333, 0x111111));
+        this.scene.add(new THREE.AxesHelper(2));
+
+        // Setup Lights
+        const amb = new THREE.AmbientLight(0xffffff, 0.6);
+        const dir = new THREE.DirectionalLight(0xffffff, 1);
+        dir.position.set(10, 15, 10);
+        this.scene.add(amb);
+        this.scene.add(dir);
+
+        // Controls
+        this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+        this.controls.enableDamping = true;
+
+        // Post-Processing
+        this.composer = new EffectComposer(this.renderer);
+        this.composer.addPass(new RenderPass(this.scene, this.camera));
+        const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
+        bloom.strength = CONFIG.bloomStrength;
+        this.composer.addPass(bloom);
+        this.composer.addPass(new OutputPass());
+
+        // Transform Gizmo
+        this.transformControl = new TransformControls(this.camera, this.renderer.domElement);
+        this.transformControl.addEventListener('dragging-changed', (e) => {
+            this.controls.enabled = !e.value;
+        });
+        this.scene.add(this.transformControl);
+        
+        // Raycaster for Selection
+        this.raycaster = new THREE.Raycaster();
+        this.mouse = new THREE.Vector2();
+
+        window.addEventListener('resize', () => this.onResize());
+        window.addEventListener('click', (e) => this.onSelect(e));
+    }
+
+    onResize() {
+        this.camera.aspect = window.innerWidth / window.innerHeight;
+        this.camera.updateProjectionMatrix();
+        this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.composer.setSize(window.innerWidth, window.innerHeight);
+    }
+
+    onSelect(event) {
+        if (state.mode !== 'select') return;
+        
+        // Normalize mouse coordinates
+        this.mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+        this.mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+
+        this.raycaster.setFromCamera(this.mouse, this.camera);
+        // Intersect only 'solid' meshes, not helpers
+        const intersects = this.raycaster.intersectObjects(this.scene.children.filter(o => o.type === 'Mesh'));
+
+        if (intersects.length > 0) {
+            this.transformControl.attach(intersects[0].object);
+        } else {
+            this.transformControl.detach();
+        }
+    }
+
+    render() {
+        this.controls.update();
+        this.composer.render();
+    }
+}
+
+// --- INITIALIZATION ---
+const app = new SceneManager();
+const history = new HistoryManager(app.scene);
+
+// Cursor
+const cursor = new THREE.Mesh(
+    new THREE.SphereGeometry(0.1, 16, 16),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 2 })
+);
+app.scene.add(cursor);
+
+
+// --- INPUT MANAGER (Hand + Mouse Fallback) ---
+function initInputs() {
+    const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+    hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.7 });
+
+    hands.onResults((results) => {
+        // HIDE LOADER ON FIRST SUCCESS
+        const loader = document.getElementById('loader');
+        if (loader && loader.style.display !== 'none') {
+            loader.style.display = 'none';
+            document.getElementById('status-text').innerText = "NEURAL LINK ACTIVE";
+        }
+
+        if (results.multiHandLandmarks && results.multiHandLandmarks[0]) {
+            const lm = results.multiHandLandmarks[0];
+            updateCursorFromHand(lm);
+        }
+    });
+
+    const camElement = document.getElementById('webcam');
+    const cameraUtils = new Camera(camElement, {
+        onFrame: async () => { await hands.send({image: camElement}); },
+        width: 640, height: 480
+    });
+    
+    // START CAMERA WITH ERROR HANDLING
+    cameraUtils.start().catch((err) => {
+        console.error("Camera Failed:", err);
+        document.getElementById('loader').style.display = 'none';
+        document.getElementById('error-overlay').style.display = 'flex';
+    });
+
+    // MOUSE FALLBACK
+    document.getElementById('btn-mouse-mode').addEventListener('click', () => {
+        document.getElementById('error-overlay').style.display = 'none';
+        state.isMouseMode = true;
+        document.getElementById('status-text').innerText = "MOUSE MODE ACTIVE";
+        
+        // Simple mouse plane raycasting
+        const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+        window.addEventListener('mousemove', (e) => {
+            if (!state.isMouseMode) return;
+            const mouse = new THREE.Vector2(
+                (e.clientX / window.innerWidth) * 2 - 1,
+                -(e.clientY / window.innerHeight) * 2 + 1
+            );
+            const raycaster = new THREE.Raycaster();
+            raycaster.setFromCamera(mouse, app.camera);
+            const target = new THREE.Vector3();
+            // Project onto a plane at z=0 (or z=targetDist)
+            raycaster.ray.intersectPlane(new THREE.Plane(app.camera.getWorldDirection(new THREE.Vector3()), 10), target);
+            // Just simulate a fixed distance draw
+            const vec = new THREE.Vector3(mouse.x, mouse.y, 0.5).unproject(app.camera);
+            const dir = vec.sub(app.camera.position).normalize();
+            state.cursorPos.copy(app.camera.position).add(dir.multiplyScalar(10));
+            cursor.position.copy(state.cursorPos);
+        });
+
+        window.addEventListener('mousedown', (e) => {
+            if(e.button === 0 && state.isMouseMode) handleInputStart();
+        });
+        window.addEventListener('mouseup', () => handleInputEnd());
+    });
+}
+
+function updateCursorFromHand(lm) {
+    if (state.mode === 'select') return; // Don't move cursor in select mode
+
+    const indexTip = lm[8];
+    const thumbTip = lm[4];
+
+    // 1. Projection
+    const vec = new THREE.Vector3((indexTip.x * 2) - 1, -(indexTip.y * 2) + 1, 0.5);
+    vec.unproject(app.camera);
+    const dir = vec.sub(app.camera.position).normalize();
+    const targetPos = app.camera.position.clone().add(dir.multiplyScalar(12));
+
+    // 2. Smoothing
+    state.cursorPos.lerp(targetPos, 0.15);
+    cursor.position.copy(state.cursorPos);
+
+    // 3. Pinch Logic
+    const pinchDist = Math.hypot(indexTip.x - thumbTip.x, indexTip.y - thumbTip.y);
+    const wasPinching = state.isPinching;
+    state.isPinching = pinchDist < 0.06;
+
+    if (state.isPinching && !wasPinching) handleInputStart();
+    else if (state.isPinching && wasPinching) handleInputHold();
+    else if (!state.isPinching && wasPinching) handleInputEnd();
+}
+
+// --- ACTION HANDLERS ---
+function handleInputStart() {
+    cursor.scale.set(1.5, 1.5, 1.5);
+    cursor.material.color.setHex(0x00ff00);
+
+    if (state.mode === 'draw') {
+        state.drawPoints = [state.cursorPos.clone()];
+    } else if (['cube', 'sphere'].includes(state.mode)) {
+        spawnPrimitive(state.mode, state.cursorPos);
+    }
+}
+
+function handleInputHold() {
     if (state.mode === 'draw') {
         const last = state.drawPoints[state.drawPoints.length - 1];
-        if (last.distanceTo(state.smoothedPos) > 0.1) {
-            state.drawPoints.push(state.smoothedPos.clone());
+        if (last && last.distanceTo(state.cursorPos) > 0.1) {
+            state.drawPoints.push(state.cursorPos.clone());
             updateLiveStroke();
         }
     }
 }
 
-function onPinchEnd() {
-    // Dim cursor on release
-    cursor.material.emissiveIntensity = 2;
-    
-    if (state.mode === 'draw' && state.drawPoints.length > 2) finalizeStroke();
-    if (window.liveLine) { scene.remove(window.liveLine); window.liveLine = null; }
+function handleInputEnd() {
+    cursor.scale.set(1, 1, 1);
+    cursor.material.color.setHex(0xffffff);
+
+    if (state.mode === 'draw' && state.drawPoints.length > 1) {
+        finalizeStroke();
+    }
+    if (window.liveLine) {
+        app.scene.remove(window.liveLine);
+        window.liveLine = null;
+    }
 }
 
-// --- 3D GENERATION ---
+// --- CREATION FUNCTIONS ---
 function updateLiveStroke() {
-    if (window.liveLine) scene.remove(window.liveLine);
+    if (window.liveLine) app.scene.remove(window.liveLine);
     const geo = new THREE.BufferGeometry().setFromPoints(state.drawPoints);
     const mat = new THREE.LineBasicMaterial({ color: state.color });
     window.liveLine = new THREE.Line(geo, mat);
-    scene.add(window.liveLine);
+    app.scene.add(window.liveLine);
 }
 
 function finalizeStroke() {
     const curve = new THREE.CatmullRomCurve3(state.drawPoints);
-    // FIX: Radius uses state.size correctly
-    const radius = 0.15 * state.size; 
-    const geometry = new THREE.TubeGeometry(curve, state.drawPoints.length * 2, radius, 8, false);
-    const material = new THREE.MeshStandardMaterial({ 
-        color: state.color, 
-        roughness: 0.3, 
-        metalness: 0.1 
-    });
-    const mesh = new THREE.Mesh(geometry, material);
-    scene.add(mesh);
-    
-    const vol = curve.getLength() * Math.PI * radius * radius;
-    registerObject(mesh, "Stroke", vol);
+    const geo = new THREE.TubeGeometry(curve, state.drawPoints.length * 2, 0.1 * state.size, 8, false);
+    const mat = new THREE.MeshStandardMaterial({ color: state.color, roughness: 0.4 });
+    const mesh = new THREE.Mesh(geo, mat);
+    app.scene.add(mesh);
+    history.add(mesh);
 }
 
-function spawnShape(type, pos) {
-    let geo, vol; 
-    const s = state.size; // Uses state.size correctly
+function spawnPrimitive(type, pos) {
+    let geo;
+    const s = state.size;
+    if (type === 'cube') geo = new THREE.BoxGeometry(s, s, s);
+    else if (type === 'sphere') geo = new THREE.SphereGeometry(s/2, 32, 32);
     
-    if (type === 'cube') { 
-        geo = new THREE.BoxGeometry(s, s, s); 
-        vol = s**3; 
-    }
-    else if (type === 'sphere') { 
-        geo = new THREE.SphereGeometry(s/2, 32, 32); 
-        vol = (4/3)*Math.PI*(s/2)**3; 
-    }
-    
-    const mat = new THREE.MeshStandardMaterial({ color: state.color, roughness: 0.2, metalness: 0.5 });
+    const mat = new THREE.MeshStandardMaterial({ color: state.color, roughness: 0.2, metalness: 0.4 });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.copy(pos);
-    scene.add(mesh);
-    registerObject(mesh, type, vol);
+    app.scene.add(mesh);
+    history.add(mesh);
 }
 
-// --- GRAPHING ENGINE ---
-function plotEquation() {
-    const eqInput = document.getElementById('eq-input').value;
-    const showWire = document.getElementById('chk-wireframe').checked;
+// --- GRAPHING ENGINE (Parametric & Explicit) ---
+function plotGraph() {
+    const isParametric = document.querySelector('.tab-btn.active').dataset.tab === 'parametric';
     
-    if(state.currentGraphMesh) {
-        scene.remove(state.currentGraphMesh);
-        state.currentGraphMesh.geometry.dispose();
+    // Cleanup
+    if (state.currentGraph) {
+        app.scene.remove(state.currentGraph);
+        state.currentGraph.geometry.dispose();
     }
 
-    const gridSize = 16; 
-    const segments = 120; // High Res
-    const geometry = new THREE.PlaneGeometry(gridSize, gridSize, segments, segments);
-    const count = geometry.attributes.position.count;
+    if (isParametric) {
+        plotParametric();
+    } else {
+        plotExplicit();
+    }
+}
 
+function plotExplicit() {
+    const eq = document.getElementById('eq-z').value;
+    const geo = new THREE.PlaneGeometry(16, 16, 80, 80);
+    const count = geo.attributes.position.count;
+    
     try {
-        const node = math.parse(eqInput);
-        const code = node.compile();
+        const code = math.parse(eq).compile();
+        let minZ=Infinity, maxZ=-Infinity, zVals=[];
 
-        let minZ = Infinity, maxZ = -Infinity;
-        const zValues = [];
-
-        for (let i = 0; i < count; i++) {
-            const x = geometry.attributes.position.getX(i);
-            const y = -geometry.attributes.position.getY(i);
-            
-            // Scope includes sliders 'a' and 'b'
-            const scope = { x: x, y: y, a: state.paramA, b: state.paramB };
-            const z = code.evaluate(scope);
-            
-            geometry.attributes.position.setZ(i, z);
-            zValues.push(z);
-            if(z < minZ) minZ = z;
-            if(z > maxZ) maxZ = z;
+        for(let i=0; i<count; i++) {
+            const x = geo.attributes.position.getX(i);
+            const y = -geo.attributes.position.getY(i);
+            const z = code.evaluate({x, y, a:state.params.a, b:state.params.b});
+            geo.attributes.position.setZ(i, z);
+            zVals.push(z);
+            if(z<minZ) minZ=z; if(z>maxZ) maxZ=z;
         }
         
-        geometry.computeVertexNormals();
+        geo.computeVertexNormals();
+        applyHeatmap(geo, zVals, minZ, maxZ);
 
-        // Heatmap Coloring
-        const colors = [];
-        const color = new THREE.Color();
-        const range = maxZ - minZ || 1;
-
-        for (let i = 0; i < count; i++) {
-            const z = zValues[i];
-            const normalized = (z - minZ) / range;
-            color.setHSL((1.0 - normalized) * 0.66, 1.0, 0.5); // Blue to Red
-            colors.push(color.r, color.g, color.b);
-        }
-        geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-
-        const material = new THREE.MeshStandardMaterial({ 
-            vertexColors: true, 
-            side: THREE.DoubleSide,
-            roughness: 0.3,
-            wireframe: showWire
-        });
-
-        const mesh = new THREE.Mesh(geometry, material);
-        mesh.rotation.x = -Math.PI / 2;
-        scene.add(mesh);
-        state.currentGraphMesh = mesh;
-
-    } catch (err) {
-        console.warn("Equation Error", err);
-    }
+        const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+            side: THREE.DoubleSide, vertexColors: true, wireframe: false
+        }));
+        mesh.rotation.x = -Math.PI/2;
+        app.scene.add(mesh);
+        state.currentGraph = mesh;
+    } catch(e) { console.warn("Graph Error", e); }
 }
 
-// --- UI LISTENERS ---
-// Fix for Colors
-document.querySelectorAll('.color-swatch').forEach(sw => {
-    sw.addEventListener('click', (e) => {
-        document.querySelectorAll('.color-swatch').forEach(s => s.classList.remove('active'));
+function plotParametric() {
+    const eqX = document.getElementById('eq-px').value;
+    const eqY = document.getElementById('eq-py').value;
+    const eqZ = document.getElementById('eq-pz').value;
+
+    const points = [];
+    const tMin=0, tMax=20, steps=200;
+
+    try {
+        const cx = math.parse(eqX).compile();
+        const cy = math.parse(eqY).compile();
+        const cz = math.parse(eqZ).compile();
+
+        for(let i=0; i<=steps; i++) {
+            const t = tMin + (i/steps)*(tMax-tMin);
+            const scope = { t, a:state.params.a, b:state.params.b };
+            points.push(new THREE.Vector3(
+                cx.evaluate(scope),
+                cz.evaluate(scope), // Map math Z to Y up for visual
+                -cy.evaluate(scope)
+            ));
+        }
+
+        const curve = new THREE.CatmullRomCurve3(points);
+        const geo = new THREE.TubeGeometry(curve, steps, 0.15, 8, false);
+        const mat = new THREE.MeshStandardMaterial({ color: state.color, metalness: 0.3 });
+        const mesh = new THREE.Mesh(geo, mat);
+        
+        app.scene.add(mesh);
+        state.currentGraph = mesh;
+    } catch(e) { console.warn("Parametric Error", e); }
+}
+
+function applyHeatmap(geo, values, min, max) {
+    const colors = [];
+    const c = new THREE.Color();
+    const range = max - min || 1;
+    for(let i=0; i<values.length; i++) {
+        const n = (values[i] - min) / range;
+        c.setHSL((1-n)*0.66, 1.0, 0.5);
+        colors.push(c.r, c.g, c.b);
+    }
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+}
+
+// --- UI EVENT LISTENERS ---
+// Tabs
+document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
         e.target.classList.add('active');
-        // Ensure hex string is parsed correctly
-        state.color = parseInt(e.target.dataset.col); 
+        document.getElementById(`tab-${e.target.dataset.tab}`).classList.add('active');
     });
 });
 
-// Fix for Size
-document.getElementById('size-slider').addEventListener('input', (e) => {
-    state.size = parseFloat(e.target.value);
-});
-
-// Graph Controls
-document.getElementById('btn-plot').addEventListener('click', plotEquation);
-document.getElementById('slider-a').addEventListener('input', (e) => {
-    state.paramA = parseFloat(e.target.value);
-    document.getElementById('val-a').innerText = state.paramA.toFixed(1);
-    plotEquation();
-});
-document.getElementById('slider-b').addEventListener('input', (e) => {
-    state.paramB = parseFloat(e.target.value);
-    document.getElementById('val-b').innerText = state.paramB.toFixed(1);
-    plotEquation();
-});
-document.getElementById('chk-wireframe').addEventListener('change', plotEquation);
-
-// Tool Switch
+// Tools
 document.querySelectorAll('.tool-btn').forEach(btn => {
     btn.addEventListener('click', (e) => {
+        if(e.target.id === 'btn-undo') { history.undo(); return; }
+        
         document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
         e.target.classList.add('active');
         state.mode = e.target.dataset.mode;
+
+        // Toggle Gizmo visibility
+        if (state.mode !== 'select') app.transformControl.detach();
     });
 });
 
-// Clear
+// Colors & Size
+document.querySelectorAll('.color-swatch').forEach(sw => {
+    sw.addEventListener('click', e => {
+        document.querySelectorAll('.color-swatch').forEach(s => s.classList.remove('active'));
+        e.target.classList.add('active');
+        state.color = parseInt(e.target.dataset.col);
+    });
+});
+document.getElementById('size-slider').addEventListener('input', e => state.size = parseFloat(e.target.value));
+
+// Graphing
+document.getElementById('btn-plot').addEventListener('click', plotGraph);
+['slider-a', 'slider-b'].forEach(id => {
+    document.getElementById(id).addEventListener('input', e => {
+        const val = parseFloat(e.target.value);
+        state.params[id.split('-')[1]] = val;
+        document.getElementById(`val-${id.split('-')[1]}`).innerText = val.toFixed(1);
+        plotGraph();
+    });
+});
+
+// Global Actions
+// Global Actions
 document.getElementById('btn-clear').addEventListener('click', () => {
-    state.objects.forEach(o => scene.remove(o.mesh));
-    if(state.currentGraphMesh) scene.remove(state.currentGraphMesh);
-    state.objects = [];
-    document.getElementById('volume-list').innerHTML = '<div class="empty-msg">Cleared</div>';
+    // 1. Clear History (Undo/Redo stacks)
+    history.clear();
+
+    // 2. Clear Graph (if active)
+    if (state.currentGraph) {
+        app.scene.remove(state.currentGraph);
+        if (state.currentGraph.geometry) state.currentGraph.geometry.dispose();
+        state.currentGraph = null;
+    }
+
+    // 3. Clear Active Drawing State
+    state.drawPoints = [];
+    if (window.liveLine) {
+        app.scene.remove(window.liveLine);
+        window.liveLine = null;
+    }
 });
 
-// Helper Function for UI
-function registerObject(mesh, name, volume) {
-    state.objects.push({ mesh, volume });
-    const list = document.getElementById('volume-list');
-    const emptyMsg = list.querySelector('.empty-msg');
-    if(emptyMsg) emptyMsg.remove();
-    const div = document.createElement('div');
-    div.className = 'vol-item';
-    div.innerHTML = `<span>${name}</span> <span class="vol-val">${volume.toFixed(2)}</span>`;
-    list.prepend(div);
+document.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'z') history.undo();
+});
+
+// Export
+document.getElementById('btn-export').addEventListener('click', () => {
+    const exporter = new STLExporter();
+    // Only export Meshes, not lines or helpers
+    const sceneBytes = exporter.parse(app.scene);
+    const blob = new Blob([sceneBytes], { type: 'text/plain' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = 'air_canvas_model.stl';
+    link.click();
+});
+
+// START
+initInputs();
+function loop() {
+    requestAnimationFrame(loop);
+    app.render();
 }
-
-// Camera Setup
-const camElement = document.getElementById('webcam');
-const cameraUtils = new Camera(camElement, {
-    onFrame: async () => { await hands.send({image: camElement}); },
-    width: 640, height: 480
-});
-cameraUtils.start();
-
-function animate() {
-    requestAnimationFrame(animate);
-    controls.update();
-    composer.render();
-}
-animate();
-
-window.addEventListener('resize', () => { 
-    camera.aspect = window.innerWidth / window.innerHeight; 
-    camera.updateProjectionMatrix(); 
-    renderer.setSize(window.innerWidth, window.innerHeight); 
-    composer.setSize(window.innerWidth, window.innerHeight); 
-});
+loop();
