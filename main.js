@@ -249,9 +249,11 @@ function handleInputStart() {
 
     if (state.mode === 'draw') {
         state.drawPoints = [state.cursorPos.clone()];
-    // UPDATE THIS LINE BELOW TO INCLUDE NEW MODES
     } else if (['cube', 'sphere', 'box', 'cylinder', 'pyramid'].includes(state.mode)) {
         spawnPrimitive(state.mode, state.cursorPos);
+    } else if (state.mode === 'select') {
+        // --- NEW: PINCH TO SELECT LOGIC ---
+        attemptHandSelection();
     }
 }
 
@@ -272,10 +274,16 @@ function handleInputEnd() {
     if (state.mode === 'draw' && state.drawPoints.length > 1) {
         finalizeStroke();
     }
+    
+    // Cleanup live line preview
     if (window.liveLine) {
         app.scene.remove(window.liveLine);
         window.liveLine = null;
     }
+    
+    // Note: We don't detach controls here for 'select' mode 
+    // because we might want to rotate/scale in multiple pinches.
+    // Deselection happens when you pinch empty space (in attemptHandSelection).
 }
 
 // --- CREATION FUNCTIONS ---
@@ -432,6 +440,44 @@ function applyHeatmap(geo, values, min, max) {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
 }
 
+
+
+
+function attemptHandSelection() {
+    // 1. Get direction from Camera to 3D Cursor
+    const raycaster = new THREE.Raycaster();
+    const direction = new THREE.Vector3()
+        .subVectors(state.cursorPos, app.camera.position)
+        .normalize();
+
+    raycaster.set(app.camera.position, direction);
+
+    // 2. Intersect Objects
+    // We filter for Meshes. This includes Shapes AND the TubeGeometry from drawings.
+    const intersects = raycaster.intersectObjects(
+        app.scene.children.filter(o => o.type === 'Mesh'), 
+        false // set true if your objects have children
+    );
+
+    if (intersects.length > 0) {
+        // 3. Attach Transform Controls to the first hit
+        const selectedObj = intersects[0].object;
+        
+        // Don't select the helper cursor or grid
+        if(selectedObj === cursor) return; 
+
+        app.transformControl.attach(selectedObj);
+        
+        // Optional: Flash the object color to show selection
+        const oldHex = selectedObj.material.emissive.getHex();
+        selectedObj.material.emissive.setHex(0x555555);
+        setTimeout(() => selectedObj.material.emissive.setHex(oldHex), 200);
+    } else {
+        // If we clicked empty space, deselect
+        app.transformControl.detach();
+    }
+}
+
 // --- UI EVENT LISTENERS ---
 // Tabs
 document.querySelectorAll('.tab-btn').forEach(btn => {
@@ -514,6 +560,38 @@ document.getElementById('btn-export').addEventListener('click', () => {
     link.download = 'air_canvas_model.stl';
     link.click();
 });
+
+
+window.setTransformMode = (mode) => {
+    // Update TransformControls mode
+    app.transformControl.setMode(mode);
+    
+    // Update UI Buttons
+    const container = document.getElementById('transform-controls');
+    Array.from(container.children).forEach(btn => {
+        btn.classList.remove('active');
+        if(btn.innerText.toLowerCase().includes(mode)) btn.classList.add('active');
+    });
+};
+
+// Also toggle the visibility of these buttons when Select mode changes
+const originalToolHandler = document.querySelectorAll('.tool-btn');
+originalToolHandler.forEach(btn => {
+    btn.addEventListener('click', (e) => {
+        const transPanel = document.getElementById('transform-controls');
+        if (e.target.dataset.mode === 'select') {
+            transPanel.style.display = 'grid';
+        } else if (e.target.dataset.mode && e.target.dataset.mode !== 'select') {
+            // Hide if switching to Draw/Cube/etc
+            transPanel.style.display = 'none';
+            app.transformControl.detach(); // Deselect object
+        }
+    });
+});
+
+
+
+
 
 // START
 initInputs();

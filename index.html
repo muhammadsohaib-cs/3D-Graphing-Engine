@@ -37,10 +37,19 @@
         <div id="toolbar">
             <div class="tool-section">
                 <div class="label">CREATION TOOLS</div>
+                
                 <div class="tool-grid">
     <button class="tool-btn active" data-mode="draw" title="Freehand 3D Draw">🖌 DRAW</button>
     <button class="tool-btn" data-mode="select" title="Select & Transform">👆 SELECT</button>
 </div>
+
+<div id="transform-controls" class="tool-grid" style="display:none; margin-top:5px; border-top:1px solid #333; padding-top:5px;">
+    <button class="tool-btn active" onclick="setTransformMode('translate')">↔ MOVE</button>
+    <button class="tool-btn" onclick="setTransformMode('rotate')">↻ ROTATE</button>
+    <button class="tool-btn" onclick="setTransformMode('scale')">⤢ SCALE</button>
+</div>
+
+
 <div class="tool-grid">
     <button class="tool-btn" data-mode="cube">⬛ CUBE</button>
     <button class="tool-btn" data-mode="sphere">● SPHERE</button>
