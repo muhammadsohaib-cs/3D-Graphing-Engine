@@ -490,16 +490,36 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
 });
 
 // Tools
+// --- UPDATED TOOLBAR LOGIC ---
 document.querySelectorAll('.tool-btn').forEach(btn => {
+    // Skip the transform buttons (handled by initTransformListeners)
+    if(btn.parentElement.id === 'transform-controls') return;
+
     btn.addEventListener('click', (e) => {
         if(e.target.id === 'btn-undo') { history.undo(); return; }
         
-        document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+        // 1. Reset all Main Tool Buttons
+        // We only target buttons in the main toolbar sections, not the sub-menu
+        const mainToolbarBtns = document.querySelectorAll('#toolbar > .tool-section .tool-grid > .tool-btn');
+        mainToolbarBtns.forEach(b => b.classList.remove('active'));
+        
+        // 2. Set Active State
         e.target.classList.add('active');
         state.mode = e.target.dataset.mode;
 
-        // Toggle Gizmo visibility
-        if (state.mode !== 'select') app.transformControl.detach();
+        // 3. Handle Transform Menu Visibility
+        const transPanel = document.getElementById('transform-controls');
+        
+        if (state.mode === 'select') {
+            // SHOW Move/Rotate/Scale
+            transPanel.style.display = 'grid'; 
+            app.transformControl.enabled = true;
+        } else {
+            // HIDE Move/Rotate/Scale
+            transPanel.style.display = 'none';
+            app.transformControl.detach(); // Stop editing object
+            app.transformControl.enabled = false;
+        }
     });
 });
 
@@ -588,6 +608,37 @@ originalToolHandler.forEach(btn => {
         }
     });
 });
+
+
+
+function initTransformListeners() {
+    const transformBtns = {
+        'btn-trans-move': 'translate',
+        'btn-trans-rotate': 'rotate',
+        'btn-trans-scale': 'scale'
+    };
+
+    Object.keys(transformBtns).forEach(id => {
+        const btn = document.getElementById(id);
+        if (!btn) return; // Skip if button missing
+
+        btn.addEventListener('click', () => {
+            const mode = transformBtns[id];
+            
+            // 1. Set the Three.js Transform Mode
+            app.transformControl.setMode(mode);
+
+            // 2. Update Button Visuals (Active State)
+            document.querySelectorAll('#transform-controls .tool-btn').forEach(b => {
+                b.classList.remove('active');
+            });
+            btn.classList.add('active');
+        });
+    });
+}
+
+// CALL THIS FUNCTION IMMEDIATELY
+initTransformListeners();
 
 
 
