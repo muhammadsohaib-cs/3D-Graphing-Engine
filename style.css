@@ -106,3 +106,11 @@ header h1 { font-family: 'JetBrains Mono'; font-size: 1.2rem; margin: 0; }
     pointer-events: none; 
     z-index: 100; /* <--- ADD THIS LINE */
 }
+
+
+.tool-grid { 
+    display: grid; 
+    grid-template-columns: 1fr 1fr; /* Keep 2 columns */
+    gap: 8px; 
+    margin-bottom: 8px; 
+}

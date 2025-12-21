@@ -249,7 +249,8 @@ function handleInputStart() {
 
     if (state.mode === 'draw') {
         state.drawPoints = [state.cursorPos.clone()];
-    } else if (['cube', 'sphere'].includes(state.mode)) {
+    // UPDATE THIS LINE BELOW TO INCLUDE NEW MODES
+    } else if (['cube', 'sphere', 'box', 'cylinder', 'pyramid'].includes(state.mode)) {
         spawnPrimitive(state.mode, state.cursorPos);
     }
 }
@@ -297,13 +298,44 @@ function finalizeStroke() {
 
 function spawnPrimitive(type, pos) {
     let geo;
-    const s = state.size;
-    if (type === 'cube') geo = new THREE.BoxGeometry(s, s, s);
-    else if (type === 'sphere') geo = new THREE.SphereGeometry(s/2, 32, 32);
+    const s = state.size; // Global size multiplier
+
+    switch (type) {
+        case 'cube':
+            geo = new THREE.BoxGeometry(s, s, s);
+            break;
+        case 'sphere':
+            geo = new THREE.SphereGeometry(s / 2, 32, 32);
+            break;
+        case 'box': 
+            // Creates a rectangular prism (Wider than it is tall/deep)
+            geo = new THREE.BoxGeometry(s * 1.5, s, s * 0.5);
+            break;
+        case 'cylinder':
+            // RadiusTop, RadiusBottom, Height, Segments
+            geo = new THREE.CylinderGeometry(s / 2, s / 2, s, 32);
+            break;
+        case 'pyramid':
+            // Radius, Height, RadialSegments (4 makes it a square pyramid)
+            geo = new THREE.ConeGeometry(s / 2, s, 4);
+            break;
+    }
     
-    const mat = new THREE.MeshStandardMaterial({ color: state.color, roughness: 0.2, metalness: 0.4 });
+    // Standard material for all shapes
+    const mat = new THREE.MeshStandardMaterial({ 
+        color: state.color, 
+        roughness: 0.2, 
+        metalness: 0.4 
+    });
+    
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.copy(pos);
+    
+    // Adjust rotation for Pyramid so it sits flat
+    if(type === 'pyramid') {
+        mesh.rotation.y = Math.PI / 4; 
+    }
+
     app.scene.add(mesh);
     history.add(mesh);
 }
