@@ -222,8 +222,21 @@ function updateCursorFromHand(lm) {
     const indexTip = lm[8];
     const thumbTip = lm[4];
 
-    // 1. Projection
-    const vec = new THREE.Vector3((indexTip.x * 2) - 1, -(indexTip.y * 2) + 1, 0.5);
+    // --- FIX: MIRRORING LOGIC ---
+    // MediaPipe gives x from 0 (left) to 1 (right) of the IMAGE.
+    // Because we mirrored the video with CSS, we must flip the X coordinate here.
+    // We do (1.0 - x) to swap left/right.
+    const x = 1.0 - indexTip.x; 
+    const y = indexTip.y; // Y is usually fine
+
+    // 1. Projection (Convert 2D Hand to 3D Space)
+    // Map x/y (0 to 1) to NDC (-1 to 1)
+    const vec = new THREE.Vector3(
+        (x * 2) - 1,      // X: -1 to 1
+        -(y * 2) + 1,     // Y: Invert because Canvas Y is opposite to MediaPipe Y
+        0.5
+    );
+
     vec.unproject(app.camera);
     const dir = vec.sub(app.camera.position).normalize();
     const targetPos = app.camera.position.clone().add(dir.multiplyScalar(12));
