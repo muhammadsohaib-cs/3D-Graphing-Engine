@@ -16,7 +16,7 @@ const CONFIG = {
 };
 
 const state = {
-    mode: 'draw', // draw, select, cube, sphere
+    mode: 'draw', 
     isPinching: false,
     isMouseMode: false,
     color: 0x00f2ff,
@@ -26,7 +26,7 @@ const state = {
     params: { a: 1.0, b: 1.0 }
 };
 
-// --- MANAGER CLASSES (Architecture) ---
+// --- MANAGER CLASSES ---
 
 class HistoryManager {
     constructor(scene) {
@@ -34,21 +34,17 @@ class HistoryManager {
         this.undoStack = [];
         this.redoStack = [];
     }
-
     add(object) {
         this.undoStack.push(object);
-        this.redoStack = []; // Clear redo on new action
+        this.redoStack = [];
     }
-
     undo() {
         if (this.undoStack.length === 0) return;
         const obj = this.undoStack.pop();
         this.scene.remove(obj);
         this.redoStack.push(obj);
     }
-
     clear() {
-        // Clear scene objects but keep helpers
         [...this.undoStack, ...this.redoStack].forEach(obj => this.scene.remove(obj));
         this.undoStack = [];
         this.redoStack = [];
@@ -60,21 +56,21 @@ class SceneManager {
         this.scene = new THREE.Scene();
         this.scene.background = new THREE.Color(0x050505);
         
-        // Setup Renderer
+        // Renderer
         this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
         this.renderer.setSize(window.innerWidth, window.innerHeight);
         this.renderer.toneMapping = THREE.ReinhardToneMapping;
         document.body.appendChild(this.renderer.domElement);
 
-        // Setup Camera
+        // Camera
         this.camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
         this.camera.position.copy(CONFIG.camStart);
 
-        // Setup Helpers
+        // Helpers
         this.scene.add(new THREE.GridHelper(CONFIG.gridSize, CONFIG.gridSize, 0x333333, 0x111111));
         this.scene.add(new THREE.AxesHelper(2));
 
-        // Setup Lights
+        // Lights
         const amb = new THREE.AmbientLight(0xffffff, 0.6);
         const dir = new THREE.DirectionalLight(0xffffff, 1);
         dir.position.set(10, 15, 10);
@@ -100,7 +96,7 @@ class SceneManager {
         });
         this.scene.add(this.transformControl);
         
-        // Raycaster for Selection
+        // Selection
         this.raycaster = new THREE.Raycaster();
         this.mouse = new THREE.Vector2();
 
@@ -117,15 +113,10 @@ class SceneManager {
 
     onSelect(event) {
         if (state.mode !== 'select') return;
-        
-        // Normalize mouse coordinates
         this.mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
         this.mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
-
         this.raycaster.setFromCamera(this.mouse, this.camera);
-        // Intersect only 'solid' meshes, not helpers
         const intersects = this.raycaster.intersectObjects(this.scene.children.filter(o => o.type === 'Mesh'));
-
         if (intersects.length > 0) {
             this.transformControl.attach(intersects[0].object);
         } else {
@@ -151,22 +142,19 @@ const cursor = new THREE.Mesh(
 app.scene.add(cursor);
 
 
-// --- INPUT MANAGER (Hand + Mouse Fallback) ---
+// --- INPUT MANAGER ---
 function initInputs() {
     const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
     hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.7 });
 
     hands.onResults((results) => {
-        // HIDE LOADER ON FIRST SUCCESS
         const loader = document.getElementById('loader');
         if (loader && loader.style.display !== 'none') {
             loader.style.display = 'none';
             document.getElementById('status-text').innerText = "NEURAL LINK ACTIVE";
         }
-
         if (results.multiHandLandmarks && results.multiHandLandmarks[0]) {
-            const lm = results.multiHandLandmarks[0];
-            updateCursorFromHand(lm);
+            updateCursorFromHand(results.multiHandLandmarks[0]);
         }
     });
 
@@ -176,33 +164,24 @@ function initInputs() {
         width: 640, height: 480
     });
     
-    // START CAMERA WITH ERROR HANDLING
     cameraUtils.start().catch((err) => {
         console.error("Camera Failed:", err);
         document.getElementById('loader').style.display = 'none';
         document.getElementById('error-overlay').style.display = 'flex';
     });
 
-    // MOUSE FALLBACK
+    // Mouse Fallback
     document.getElementById('btn-mouse-mode').addEventListener('click', () => {
         document.getElementById('error-overlay').style.display = 'none';
         state.isMouseMode = true;
         document.getElementById('status-text').innerText = "MOUSE MODE ACTIVE";
         
-        // Simple mouse plane raycasting
-        const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
         window.addEventListener('mousemove', (e) => {
             if (!state.isMouseMode) return;
             const mouse = new THREE.Vector2(
                 (e.clientX / window.innerWidth) * 2 - 1,
                 -(e.clientY / window.innerHeight) * 2 + 1
             );
-            const raycaster = new THREE.Raycaster();
-            raycaster.setFromCamera(mouse, app.camera);
-            const target = new THREE.Vector3();
-            // Project onto a plane at z=0 (or z=targetDist)
-            raycaster.ray.intersectPlane(new THREE.Plane(app.camera.getWorldDirection(new THREE.Vector3()), 10), target);
-            // Just simulate a fixed distance draw
             const vec = new THREE.Vector3(mouse.x, mouse.y, 0.5).unproject(app.camera);
             const dir = vec.sub(app.camera.position).normalize();
             state.cursorPos.copy(app.camera.position).add(dir.multiplyScalar(10));
@@ -217,35 +196,23 @@ function initInputs() {
 }
 
 function updateCursorFromHand(lm) {
-    if (state.mode === 'select') return; // Don't move cursor in select mode
+    if (state.mode === 'select') return;
 
     const indexTip = lm[8];
     const thumbTip = lm[4];
 
-    // --- FIX: MIRRORING LOGIC ---
-    // MediaPipe gives x from 0 (left) to 1 (right) of the IMAGE.
-    // Because we mirrored the video with CSS, we must flip the X coordinate here.
-    // We do (1.0 - x) to swap left/right.
+    // FIX: Mirror Logic (1.0 - x)
     const x = 1.0 - indexTip.x; 
-    const y = indexTip.y; // Y is usually fine
+    const y = indexTip.y;
 
-    // 1. Projection (Convert 2D Hand to 3D Space)
-    // Map x/y (0 to 1) to NDC (-1 to 1)
-    const vec = new THREE.Vector3(
-        (x * 2) - 1,      // X: -1 to 1
-        -(y * 2) + 1,     // Y: Invert because Canvas Y is opposite to MediaPipe Y
-        0.5
-    );
-
+    const vec = new THREE.Vector3((x * 2) - 1, -(y * 2) + 1, 0.5);
     vec.unproject(app.camera);
     const dir = vec.sub(app.camera.position).normalize();
     const targetPos = app.camera.position.clone().add(dir.multiplyScalar(12));
 
-    // 2. Smoothing
     state.cursorPos.lerp(targetPos, 0.15);
     cursor.position.copy(state.cursorPos);
 
-    // 3. Pinch Logic
     const pinchDist = Math.hypot(indexTip.x - thumbTip.x, indexTip.y - thumbTip.y);
     const wasPinching = state.isPinching;
     state.isPinching = pinchDist < 0.06;
@@ -255,7 +222,8 @@ function updateCursorFromHand(lm) {
     else if (!state.isPinching && wasPinching) handleInputEnd();
 }
 
-// --- ACTION HANDLERS ---
+// --- OPTIMIZED ACTION HANDLERS ---
+
 function handleInputStart() {
     cursor.scale.set(1.5, 1.5, 1.5);
     cursor.material.color.setHex(0x00ff00);
@@ -265,7 +233,6 @@ function handleInputStart() {
     } else if (['cube', 'sphere', 'box', 'cylinder', 'pyramid'].includes(state.mode)) {
         spawnPrimitive(state.mode, state.cursorPos);
     } else if (state.mode === 'select') {
-        // --- NEW: PINCH TO SELECT LOGIC ---
         attemptHandSelection();
     }
 }
@@ -273,7 +240,8 @@ function handleInputStart() {
 function handleInputHold() {
     if (state.mode === 'draw') {
         const last = state.drawPoints[state.drawPoints.length - 1];
-        if (last && last.distanceTo(state.cursorPos) > 0.1) {
+        // PERFORMANCE FIX: Only add point if moved > 0.05 units
+        if (last && last.distanceTo(state.cursorPos) > 0.05) {
             state.drawPoints.push(state.cursorPos.clone());
             updateLiveStroke();
         }
@@ -288,30 +256,44 @@ function handleInputEnd() {
         finalizeStroke();
     }
     
-    // Cleanup live line preview
+    // Remove the temporary green line
     if (window.liveLine) {
         app.scene.remove(window.liveLine);
         window.liveLine = null;
     }
-    
-    // Note: We don't detach controls here for 'select' mode 
-    // because we might want to rotate/scale in multiple pinches.
-    // Deselection happens when you pinch empty space (in attemptHandSelection).
 }
 
-// --- CREATION FUNCTIONS ---
+// --- CREATION FUNCTIONS (OPTIMIZED) ---
+
 function updateLiveStroke() {
-    if (window.liveLine) app.scene.remove(window.liveLine);
-    const geo = new THREE.BufferGeometry().setFromPoints(state.drawPoints);
-    const mat = new THREE.LineBasicMaterial({ color: state.color });
-    window.liveLine = new THREE.Line(geo, mat);
-    app.scene.add(window.liveLine);
+    // PERFORMANCE FIX: Use GL Line for preview (Zero Lag)
+    if (!window.liveLine) {
+        const mat = new THREE.LineBasicMaterial({ color: 0x00ff00, linewidth: 2 });
+        const geo = new THREE.BufferGeometry().setFromPoints(state.drawPoints);
+        window.liveLine = new THREE.Line(geo, mat);
+        app.scene.add(window.liveLine);
+    } else {
+        window.liveLine.geometry.setFromPoints(state.drawPoints);
+    }
 }
 
 function finalizeStroke() {
+    if (state.drawPoints.length < 2) return;
+
     const curve = new THREE.CatmullRomCurve3(state.drawPoints);
-    const geo = new THREE.TubeGeometry(curve, state.drawPoints.length * 2, 0.1 * state.size, 8, false);
-    const mat = new THREE.MeshStandardMaterial({ color: state.color, roughness: 0.4 });
+    
+    // PERFORMANCE FIX: Calculate efficient segments
+    const tubularSegments = Math.min(state.drawPoints.length * 6, 200); 
+    const radius = 0.08 * state.size;
+    const radialSegments = 6; // Low poly count for speed
+    
+    const geo = new THREE.TubeGeometry(curve, tubularSegments, radius, radialSegments, false);
+    const mat = new THREE.MeshStandardMaterial({ 
+        color: state.color, 
+        roughness: 0.4,
+        metalness: 0.2 
+    });
+    
     const mesh = new THREE.Mesh(geo, mat);
     app.scene.add(mesh);
     history.add(mesh);
@@ -319,74 +301,43 @@ function finalizeStroke() {
 
 function spawnPrimitive(type, pos) {
     let geo;
-    const s = state.size; // Global size multiplier
+    const s = state.size; 
 
     switch (type) {
-        case 'cube':
-            geo = new THREE.BoxGeometry(s, s, s);
-            break;
-        case 'sphere':
-            geo = new THREE.SphereGeometry(s / 2, 32, 32);
-            break;
-        case 'box': 
-            // Creates a rectangular prism (Wider than it is tall/deep)
-            geo = new THREE.BoxGeometry(s * 1.5, s, s * 0.5);
-            break;
-        case 'cylinder':
-            // RadiusTop, RadiusBottom, Height, Segments
-            geo = new THREE.CylinderGeometry(s / 2, s / 2, s, 32);
-            break;
-        case 'pyramid':
-            // Radius, Height, RadialSegments (4 makes it a square pyramid)
-            geo = new THREE.ConeGeometry(s / 2, s, 4);
-            break;
+        case 'cube': geo = new THREE.BoxGeometry(s, s, s); break;
+        case 'sphere': geo = new THREE.SphereGeometry(s / 2, 32, 32); break;
+        case 'box': geo = new THREE.BoxGeometry(s * 1.5, s, s * 0.5); break;
+        case 'cylinder': geo = new THREE.CylinderGeometry(s / 2, s / 2, s, 32); break;
+        case 'pyramid': geo = new THREE.ConeGeometry(s / 2, s, 4); break;
     }
     
-    // Standard material for all shapes
-    const mat = new THREE.MeshStandardMaterial({ 
-        color: state.color, 
-        roughness: 0.2, 
-        metalness: 0.4 
-    });
-    
+    const mat = new THREE.MeshStandardMaterial({ color: state.color, roughness: 0.2, metalness: 0.4 });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.copy(pos);
-    
-    // Adjust rotation for Pyramid so it sits flat
-    if(type === 'pyramid') {
-        mesh.rotation.y = Math.PI / 4; 
-    }
+    if(type === 'pyramid') mesh.rotation.y = Math.PI / 4; 
 
     app.scene.add(mesh);
     history.add(mesh);
 }
 
-// --- GRAPHING ENGINE (Parametric & Explicit) ---
+// --- GRAPHING & SELECTION ---
+
 function plotGraph() {
     const isParametric = document.querySelector('.tab-btn.active').dataset.tab === 'parametric';
-    
-    // Cleanup
     if (state.currentGraph) {
         app.scene.remove(state.currentGraph);
         state.currentGraph.geometry.dispose();
     }
-
-    if (isParametric) {
-        plotParametric();
-    } else {
-        plotExplicit();
-    }
+    isParametric ? plotParametric() : plotExplicit();
 }
 
 function plotExplicit() {
     const eq = document.getElementById('eq-z').value;
     const geo = new THREE.PlaneGeometry(16, 16, 80, 80);
     const count = geo.attributes.position.count;
-    
     try {
         const code = math.parse(eq).compile();
         let minZ=Infinity, maxZ=-Infinity, zVals=[];
-
         for(let i=0; i<count; i++) {
             const x = geo.attributes.position.getX(i);
             const y = -geo.attributes.position.getY(i);
@@ -395,13 +346,9 @@ function plotExplicit() {
             zVals.push(z);
             if(z<minZ) minZ=z; if(z>maxZ) maxZ=z;
         }
-        
         geo.computeVertexNormals();
         applyHeatmap(geo, zVals, minZ, maxZ);
-
-        const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
-            side: THREE.DoubleSide, vertexColors: true, wireframe: false
-        }));
+        const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, vertexColors: true }));
         mesh.rotation.x = -Math.PI/2;
         app.scene.add(mesh);
         state.currentGraph = mesh;
@@ -412,30 +359,21 @@ function plotParametric() {
     const eqX = document.getElementById('eq-px').value;
     const eqY = document.getElementById('eq-py').value;
     const eqZ = document.getElementById('eq-pz').value;
-
     const points = [];
     const tMin=0, tMax=20, steps=200;
-
     try {
         const cx = math.parse(eqX).compile();
         const cy = math.parse(eqY).compile();
         const cz = math.parse(eqZ).compile();
-
         for(let i=0; i<=steps; i++) {
             const t = tMin + (i/steps)*(tMax-tMin);
             const scope = { t, a:state.params.a, b:state.params.b };
-            points.push(new THREE.Vector3(
-                cx.evaluate(scope),
-                cz.evaluate(scope), // Map math Z to Y up for visual
-                -cy.evaluate(scope)
-            ));
+            points.push(new THREE.Vector3(cx.evaluate(scope), cz.evaluate(scope), -cy.evaluate(scope)));
         }
-
         const curve = new THREE.CatmullRomCurve3(points);
         const geo = new THREE.TubeGeometry(curve, steps, 0.15, 8, false);
         const mat = new THREE.MeshStandardMaterial({ color: state.color, metalness: 0.3 });
         const mesh = new THREE.Mesh(geo, mat);
-        
         app.scene.add(mesh);
         state.currentGraph = mesh;
     } catch(e) { console.warn("Parametric Error", e); }
@@ -453,90 +391,70 @@ function applyHeatmap(geo, values, min, max) {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
 }
 
-
-
-
 function attemptHandSelection() {
-    // 1. Get direction from Camera to 3D Cursor
     const raycaster = new THREE.Raycaster();
-    const direction = new THREE.Vector3()
-        .subVectors(state.cursorPos, app.camera.position)
-        .normalize();
-
+    const direction = new THREE.Vector3().subVectors(state.cursorPos, app.camera.position).normalize();
     raycaster.set(app.camera.position, direction);
-
-    // 2. Intersect Objects
-    // We filter for Meshes. This includes Shapes AND the TubeGeometry from drawings.
-    const intersects = raycaster.intersectObjects(
-        app.scene.children.filter(o => o.type === 'Mesh'), 
-        false // set true if your objects have children
-    );
+    const intersects = raycaster.intersectObjects(app.scene.children.filter(o => o.type === 'Mesh'), false);
 
     if (intersects.length > 0) {
-        // 3. Attach Transform Controls to the first hit
         const selectedObj = intersects[0].object;
-        
-        // Don't select the helper cursor or grid
         if(selectedObj === cursor) return; 
-
         app.transformControl.attach(selectedObj);
-        
-        // Optional: Flash the object color to show selection
         const oldHex = selectedObj.material.emissive.getHex();
         selectedObj.material.emissive.setHex(0x555555);
         setTimeout(() => selectedObj.material.emissive.setHex(oldHex), 200);
     } else {
-        // If we clicked empty space, deselect
         app.transformControl.detach();
     }
 }
 
-// --- UI EVENT LISTENERS ---
-// Tabs
-document.querySelectorAll('.tab-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-        document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-        e.target.classList.add('active');
-        document.getElementById(`tab-${e.target.dataset.tab}`).classList.add('active');
+// --- UI LISTENERS ---
+
+function initTransformListeners() {
+    const transformBtns = {
+        'btn-trans-move': 'translate',
+        'btn-trans-rotate': 'rotate',
+        'btn-trans-scale': 'scale'
+    };
+    Object.keys(transformBtns).forEach(id => {
+        const btn = document.getElementById(id);
+        if (!btn) return; 
+        btn.addEventListener('click', () => {
+            const mode = transformBtns[id];
+            app.transformControl.setMode(mode);
+            document.querySelectorAll('#transform-controls .tool-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+        });
     });
-});
+}
+initTransformListeners();
 
-// Tools
-// --- UPDATED TOOLBAR LOGIC ---
+// Main Tool Buttons
 document.querySelectorAll('.tool-btn').forEach(btn => {
-    // Skip the transform buttons (handled by initTransformListeners)
     if(btn.parentElement.id === 'transform-controls') return;
-
     btn.addEventListener('click', (e) => {
         if(e.target.id === 'btn-undo') { history.undo(); return; }
         
-        // 1. Reset all Main Tool Buttons
-        // We only target buttons in the main toolbar sections, not the sub-menu
-        const mainToolbarBtns = document.querySelectorAll('#toolbar > .tool-section .tool-grid > .tool-btn');
-        mainToolbarBtns.forEach(b => b.classList.remove('active'));
-        
-        // 2. Set Active State
+        // Reset Logic
+        document.querySelectorAll('#toolbar > .tool-section .tool-grid > .tool-btn').forEach(b => b.classList.remove('active'));
         e.target.classList.add('active');
         state.mode = e.target.dataset.mode;
 
-        // 3. Handle Transform Menu Visibility
+        // Transform Menu Toggle
         const transPanel = document.getElementById('transform-controls');
-        
         if (state.mode === 'select') {
-            // SHOW Move/Rotate/Scale
             transPanel.style.display = 'grid'; 
             app.transformControl.enabled = true;
         } else {
-            // HIDE Move/Rotate/Scale
             transPanel.style.display = 'none';
-            app.transformControl.detach(); // Stop editing object
+            app.transformControl.detach(); 
             app.transformControl.enabled = false;
         }
     });
 });
 
-// Colors & Size
+// Colors & Properties
 document.querySelectorAll('.color-swatch').forEach(sw => {
     sw.addEventListener('click', e => {
         document.querySelectorAll('.color-swatch').forEach(s => s.classList.remove('active'));
@@ -557,20 +475,14 @@ document.getElementById('btn-plot').addEventListener('click', plotGraph);
     });
 });
 
-// Global Actions
-// Global Actions
+// Actions
 document.getElementById('btn-clear').addEventListener('click', () => {
-    // 1. Clear History (Undo/Redo stacks)
     history.clear();
-
-    // 2. Clear Graph (if active)
     if (state.currentGraph) {
         app.scene.remove(state.currentGraph);
-        if (state.currentGraph.geometry) state.currentGraph.geometry.dispose();
+        state.currentGraph.geometry.dispose();
         state.currentGraph = null;
     }
-
-    // 3. Clear Active Drawing State
     state.drawPoints = [];
     if (window.liveLine) {
         app.scene.remove(window.liveLine);
@@ -582,10 +494,8 @@ document.addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'z') history.undo();
 });
 
-// Export
 document.getElementById('btn-export').addEventListener('click', () => {
     const exporter = new STLExporter();
-    // Only export Meshes, not lines or helpers
     const sceneBytes = exporter.parse(app.scene);
     const blob = new Blob([sceneBytes], { type: 'text/plain' });
     const link = document.createElement('a');
@@ -594,70 +504,7 @@ document.getElementById('btn-export').addEventListener('click', () => {
     link.click();
 });
 
-
-window.setTransformMode = (mode) => {
-    // Update TransformControls mode
-    app.transformControl.setMode(mode);
-    
-    // Update UI Buttons
-    const container = document.getElementById('transform-controls');
-    Array.from(container.children).forEach(btn => {
-        btn.classList.remove('active');
-        if(btn.innerText.toLowerCase().includes(mode)) btn.classList.add('active');
-    });
-};
-
-// Also toggle the visibility of these buttons when Select mode changes
-const originalToolHandler = document.querySelectorAll('.tool-btn');
-originalToolHandler.forEach(btn => {
-    btn.addEventListener('click', (e) => {
-        const transPanel = document.getElementById('transform-controls');
-        if (e.target.dataset.mode === 'select') {
-            transPanel.style.display = 'grid';
-        } else if (e.target.dataset.mode && e.target.dataset.mode !== 'select') {
-            // Hide if switching to Draw/Cube/etc
-            transPanel.style.display = 'none';
-            app.transformControl.detach(); // Deselect object
-        }
-    });
-});
-
-
-
-function initTransformListeners() {
-    const transformBtns = {
-        'btn-trans-move': 'translate',
-        'btn-trans-rotate': 'rotate',
-        'btn-trans-scale': 'scale'
-    };
-
-    Object.keys(transformBtns).forEach(id => {
-        const btn = document.getElementById(id);
-        if (!btn) return; // Skip if button missing
-
-        btn.addEventListener('click', () => {
-            const mode = transformBtns[id];
-            
-            // 1. Set the Three.js Transform Mode
-            app.transformControl.setMode(mode);
-
-            // 2. Update Button Visuals (Active State)
-            document.querySelectorAll('#transform-controls .tool-btn').forEach(b => {
-                b.classList.remove('active');
-            });
-            btn.classList.add('active');
-        });
-    });
-}
-
-// CALL THIS FUNCTION IMMEDIATELY
-initTransformListeners();
-
-
-
-
-
-// START
+// --- START ---
 initInputs();
 function loop() {
     requestAnimationFrame(loop);
