@@ -3,9 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Air Canvas Pro | Spatial Computing Engine</title>
+    <title>kinetisync | Studio</title>
     <link rel="stylesheet" href="style.css">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/12.4.0/math.js"></script>
 </head>
 <body>
@@ -27,102 +27,104 @@
 
     <div id="ui-wrapper">
         <header>
-            <h1>AIR CANVAS <span style="color:#00f2ff">PRO</span></h1>
+            <h1>kinetisync <strong>PRO</strong></h1>
             <div id="status">
-                <div class="status-indicator"></div> 
-                <span id="status-text">SYSTEM INITIALIZING</span>
+                <div class="status-dot"></div>
+                <span id="status-text">STANDBY</span>
             </div>
         </header>
 
-        <div id="toolbar">
-            <div class="tool-section">
-                <div class="label">CREATION TOOLS</div>
-                
-                <div class="tool-grid">
-    <button class="tool-btn active" data-mode="draw" title="Freehand 3D Draw">🖌 DRAW</button>
-    <button class="tool-btn" data-mode="select" title="Select & Transform">👆 SELECT</button>
-</div>
+        <aside id="sidebar">
+            <button id="sidebar-toggle">◀</button>
 
-<div id="transform-controls" class="tool-grid" style="display:none; margin-top:5px; border-top:1px solid #333; padding-top:5px;">
-    <button id="btn-trans-move" class="tool-btn active">↔ MOVE</button>
-    <button id="btn-trans-rotate" class="tool-btn">↻ ROTATE</button>
-    <button id="btn-trans-scale" class="tool-btn">⤢ SCALE</button>
-</div>
-
-
-<div class="tool-grid">
-    <button class="tool-btn" data-mode="cube">⬛ CUBE</button>
-    <button class="tool-btn" data-mode="sphere">● SPHERE</button>
-</div>
-<div class="tool-grid">
-    <button class="tool-btn" data-mode="box">▭ RECT</button>
-    <button class="tool-btn" data-mode="cylinder">⛁ CYL</button>
-    <button class="tool-btn" data-mode="pyramid">▲ PYR</button>
-    <div style="width:100%"></div> 
-</div>
-            </div>
-
-            <div class="tool-section">
-                <div class="label">GRAPHING ENGINE</div>
-                <div class="tabs">
-                    <button class="tab-btn active" data-tab="explicit">z = f(x,y)</button>
-                    <button class="tab-btn" data-tab="parametric">Parametric (t)</button>
-                </div>
-
-                <div id="tab-explicit" class="tab-content active">
-                    <input type="text" id="eq-z" class="eq-input" placeholder="sin(x) + cos(y)" value="sin(a*x)*cos(b*y)">
-                </div>
-
-                <div id="tab-parametric" class="tab-content">
-                    <div class="param-input-group">
-                        <span class="var">x =</span><input type="text" id="eq-px" class="eq-input" value="cos(t)">
+            <div class="sidebar-scroll">
+                <div class="tool-section">
+                    <div class="section-label">CREATION</div>
+                    <div class="tool-grid">
+                        <button class="tool-btn active" data-mode="draw">Draw</button>
+                        <button class="tool-btn" data-mode="select">Select</button>
                     </div>
-                    <div class="param-input-group">
-                        <span class="var">y =</span><input type="text" id="eq-py" class="eq-input" value="sin(t)">
+
+                    <div id="transform-controls" class="sub-menu" style="display:none;">
+                        <button id="btn-trans-move" class="tool-btn sm">Move</button>
+                        <button id="btn-trans-rotate" class="tool-btn sm">Rotate</button>
+                        <button id="btn-trans-scale" class="tool-btn sm">Scale</button>
                     </div>
-                    <div class="param-input-group">
-                        <span class="var">z =</span><input type="text" id="eq-pz" class="eq-input" value="t/3">
+
+                    <div class="tool-grid">
+                        <button class="tool-btn" data-mode="cube">Cube</button>
+                        <button class="tool-btn" data-mode="sphere">Sphere</button>
+                    </div>
+                    <div class="tool-grid three-col">
+                        <button class="tool-btn" data-mode="box">Box</button>
+                        <button class="tool-btn" data-mode="cylinder">Cyl</button>
+                        <button class="tool-btn" data-mode="pyramid">Pyr</button>
                     </div>
                 </div>
 
-                <div class="param-row">
-                    <span>a = <span id="val-a">1.0</span></span>
-                    <input type="range" id="slider-a" min="0.1" max="5.0" step="0.1" value="1.0">
-                </div>
-                <div class="param-row">
-                    <span>b = <span id="val-b">1.0</span></span>
-                    <input type="range" id="slider-b" min="0.1" max="5.0" step="0.1" value="1.0">
+                <div class="tool-section">
+                    <div class="section-label">MATHEMATICS</div>
+                    <div class="tabs">
+                        <button class="tab-btn active" data-tab="explicit">Explicit</button>
+                        <button class="tab-btn" data-tab="parametric">Parametric</button>
+                    </div>
+
+                    <div id="tab-explicit" class="tab-content active">
+                        <input type="text" id="eq-z" class="eq-input" value="sin(a*x)*cos(b*y)">
+                    </div>
+
+                    <div id="tab-parametric" class="tab-content">
+                        <div class="inp-group"><span class="lbl">x</span><input type="text" id="eq-px" value="cos(t)"></div>
+                        <div class="inp-group"><span class="lbl">y</span><input type="text" id="eq-py" value="sin(t)"></div>
+                        <div class="inp-group"><span class="lbl">z</span><input type="text" id="eq-pz" value="t/3"></div>
+                    </div>
+
+                    <div class="slider-box">
+                        <div class="slider-row">
+                            <span>Var A</span> <span id="val-a" class="val">1.0</span>
+                        </div>
+                        <input type="range" id="slider-a" min="0.1" max="5.0" step="0.1" value="1.0">
+                    </div>
+                    <div class="slider-box">
+                        <div class="slider-row">
+                            <span>Var B</span> <span id="val-b" class="val">1.0</span>
+                        </div>
+                        <input type="range" id="slider-b" min="0.1" max="5.0" step="0.1" value="1.0">
+                    </div>
+
+                    <button id="btn-plot" class="action-btn">Generate Graph</button>
                 </div>
 
-                <button id="btn-plot" class="action-btn">📈 GENERATE GRAPH</button>
-            </div>
+                <div class="tool-section">
+                    <div class="section-label">SCENE</div>
+                    <div class="tool-grid">
+                        <button id="btn-undo" class="tool-btn">Undo</button>
+                        <button id="btn-clear" class="tool-btn danger">Clear</button>
+                    </div>
+                    <button id="btn-export" class="action-btn outline">Export .STL</button>
+                </div>
 
-            <div class="tool-section">
-                <div class="label">SCENE & EXPORT</div>
-                <div class="tool-grid">
-                    <button id="btn-undo" class="tool-btn">↩ UNDO</button>
-                    <button id="btn-clear" class="danger-btn">🗑 CLEAR</button>
-                </div>
-                <button id="btn-export" class="export-btn">💾 EXPORT .STL</button>
-            </div>
-            
-            <div class="tool-section">
-                <div class="label">PROPERTIES</div>
-                <input type="range" id="size-slider" min="0.5" max="5" step="0.1" value="1.0">
-                <div class="palette">
-                    <div class="color-swatch active" style="background:#00f2ff" data-col="0x00f2ff"></div>
-                    <div class="color-swatch" style="background:#ff0055" data-col="0xff0055"></div>
-                    <div class="color-swatch" style="background:#00ff88" data-col="0x00ff88"></div>
-                    <div class="color-swatch" style="background:#ffaa00" data-col="0xffaa00"></div>
+                <div class="tool-section">
+                    <div class="section-label">PROPERTIES</div>
+                    <div class="slider-row"><span>Size</span></div>
+                    <input type="range" id="size-slider" min="0.5" max="5" step="0.1" value="1.0">
+                    
+                    <div class="palette">
+                        <div class="color-swatch active" style="background:#FFFFFF" data-col="0xFFFFFF"></div>
+                        <div class="color-swatch" style="background:#00f2ff" data-col="0x00f2ff"></div>
+                        <div class="color-swatch" style="background:#FF3B30" data-col="0xFF3B30"></div>
+                        <div class="color-swatch" style="background:#FFCC00" data-col="0xFFCC00"></div>
+                    </div>
                 </div>
             </div>
-        </div>
+        </aside>
     </div>
 
     <div class="camera-container">
         <video id="webcam" autoplay playsinline></video>
-        <div class="overlay-grid"></div>
-        <div class="cam-label">NEURAL FEED</div>
+        <div class="cam-overlay">
+            <span class="rec-dot"></span> NEURAL FEED
+        </div>
     </div>
 
     <script type="importmap">
