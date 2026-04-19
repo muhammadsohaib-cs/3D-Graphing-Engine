@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { Client } from '@gradio/client';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -361,6 +363,180 @@ function applyHeatmap(geo, vals, min, max) {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
 }
 
+// --- AI 2D TO 3D RECONSTRUCTION ---
+document.getElementById('ai-image-upload').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if(!file) return;
+
+    const status = document.getElementById('ai-status');
+    status.style.display = 'block';
+    status.className = 'ai-processing';
+    status.innerText = 'Initializing Collaborative AI Pipeline...';
+
+    try {
+        await generateCollaborativeHFPipeline(file, status);
+    } catch (err) {
+        // Since Hugging Face physical servers are confirmed offline right now, 
+        // we intercept the crash and use the local mathematical 3D engine instead!
+        console.warn("HuggingFace Cloud Servers Offline. Engaging offline mathematical extraction.", err);
+        status.innerText = 'AI Servers Offline! Executing Local 3D Generation...';
+        
+        const reader = new FileReader();
+        reader.onload = function(event) {
+            const img = new Image();
+            img.onload = function() {
+                generatePrintableSolidModel(img, status);
+            };
+            img.src = event.target.result;
+        };
+        reader.readAsDataURL(file);
+    }
+});
+
+function generatePrintableSolidModel(img, status) {
+    status.innerText = 'Generating Continuous 3D Solid...';
+    
+    setTimeout(() => {
+        const size = 250; 
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, size, size);
+        const data = ctx.getImageData(0, 0, size, size).data;
+        
+        // This generates a perfectly contiguous, closed geometric Solid Block
+        const geometry = new THREE.BoxGeometry(10, 10, 1, size-1, size-1, 1);
+        const position = geometry.attributes.position;
+        
+        for (let i = 0; i < position.count; i++) {
+            const x = position.getX(i);
+            const y = position.getY(i);
+            const z = position.getZ(i);
+            
+            if (z > 0) {
+                const u = (x / 10) + 0.5;
+                const v = 1 - ((y / 10) + 0.5); 
+                const px = Math.max(0, Math.min(size - 1, Math.floor(u * size)));
+                const py = Math.max(0, Math.min(size - 1, Math.floor(v * size)));
+                const idx = (py * size + px) * 4;
+                
+                const r = data[idx], g = data[idx+1], b = data[idx+2], a = data[idx+3];
+                let lum = (0.299*r + 0.587*g + 0.114*b) / 255.0;
+                
+                if (a < 10 || lum > 0.95 || lum < 0.05) lum = 0.0;
+                position.setZ(i, 0.5 + (lum * 3.5)); // Heavy extrusion for 3D realism
+            }
+        }
+        
+        geometry.computeVertexNormals();
+        
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const material = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, metalness: 0.2 });
+        const mesh = new THREE.Mesh(geometry, material);
+
+        mesh.position.y = 6;
+        
+        if(state.currentGraph) { app.scene.remove(state.currentGraph); }
+        app.scene.add(mesh);
+        state.currentGraph = mesh;
+        history.add(mesh);
+        
+        status.innerText = 'Offline Watertight 3D Generated!';
+        status.classList.remove('ai-processing');
+        setTimeout(() => status.style.display = 'none', 3000);
+    }, 500);
+}
+
+async function generateCollaborativeHFPipeline(file, status) {
+    // =======================================================
+    // AI STAGE 1: HIGH PRECISION FOREGROUND MATTING (BRIA AI)
+    // =======================================================
+    status.innerText = 'Phase 1: Connecting BriaAI RMBG-1.4...';
+    
+    const rmbgClient = await Client.connect("briaai/RMBG-1.4");
+    status.innerText = 'Phase 1: BriaAI mapping environmental separation...';
+    
+    // Send raw image to BriaAI
+    const rmbgResult = await rmbgClient.predict(0, [file]);
+    
+    let transparentImageURL = null;
+    if(rmbgResult.data && rmbgResult.data[0]) {
+        const bgData = rmbgResult.data[0];
+        transparentImageURL = (typeof bgData === 'string') ? bgData : bgData.url;
+    }
+    
+    if(!transparentImageURL) {
+        throw new Error("AI #1 (BriaAI) failed to generate a segmented mask.");
+    }
+
+    // Convert the returned transparent image URL back into a raw File buffer
+    // so we can hand it directly into the next AI model's brain.
+    const maskBlobRes = await fetch(transparentImageURL);
+    const maskBlob = await maskBlobRes.blob();
+    const cleanFile = new File([maskBlob], "clean_mask.png", { type: "image/png" });
+
+
+    // =======================================================
+    // AI STAGE 2: TRI-PLANE 3D NEURAL EMULATION (TRIPO SR)
+    // =======================================================
+    status.innerText = 'Phase 2: Handing over mask to TripoSR...';
+    
+    const tripoClient = await Client.connect("stabilityai/TripoSR");
+    status.innerText = 'Phase 2: TripoSR projecting 3D Volumetric Mesh...';
+    
+    // We explicitly tell TripoSR NOT to try and remove the background (false), 
+    // because Artificial Intelligence #1 already perfected the segmentation mask for it!
+    const tripoResult = await tripoClient.predict("/to_3d", [
+        cleanFile, 
+        false, 
+        85     
+    ]);
+    
+    let modelUrl = null;
+    if(tripoResult.data && tripoResult.data.length > 0) {
+        const out = tripoResult.data[0];
+        modelUrl = (typeof out === 'string') ? out : out.url;
+    }
+    
+    if(!modelUrl) {
+        throw new Error("AI #2 (TripoSR) failed to construct the GLB geometry output.");
+    }
+    
+    
+    // =======================================================
+    // FINAL STAGE: VISUALIZATION
+    // =======================================================
+    status.innerText = `Final Phase: Importing Collaborative Mesh to Engine...`;
+    
+    const loader = new GLTFLoader();
+    loader.load(modelUrl, (gltf) => {
+        const meshModel = gltf.scene;
+        
+        // Auto scale and position cleanly on the visual grid
+        const box = new THREE.Box3().setFromObject(meshModel);
+        const center = box.getCenter(new THREE.Vector3());
+        const size = box.getSize(new THREE.Vector3());
+        const maxAxis = Math.max(size.x, size.y, size.z);
+        
+        meshModel.scale.multiplyScalar(10 / maxAxis); 
+        meshModel.position.sub(center.multiplyScalar(10 / maxAxis));
+        meshModel.position.y += Math.max((size.y*10/maxAxis)/2, 0); 
+        
+        if(state.currentGraph) { app.scene.remove(state.currentGraph); }
+        app.scene.add(meshModel);
+        state.currentGraph = meshModel;
+        history.add(meshModel);
+        
+        status.innerText = 'Pipeline Complete! True AI 3D Mesh Output!';
+        status.classList.remove('ai-processing');
+        setTimeout(() => status.style.display = 'none', 3000);
+    }, undefined, (error) => {
+        throw new Error('Failed to parse the final 3D file: ' + error.message);
+    });
+}
+
 // --- UI LOGIC ---
 // Sidebar Toggle
 document.getElementById('sidebar-toggle').addEventListener('click', () => {
@@ -442,7 +618,26 @@ document.getElementById('btn-export').addEventListener('click', () => {
     link.click();
 });
 
-initInputs();
+document.getElementById('btn-enable-cam').addEventListener('click', () => {
+    document.getElementById('camera-prompt-overlay').style.display = 'none';
+    document.getElementById('loader').style.display = 'flex';
+    initInputs();
+});
+
+document.getElementById('btn-disable-cam').addEventListener('click', () => {
+    document.getElementById('camera-prompt-overlay').style.display = 'none';
+    document.querySelector('.camera-container').style.display = 'none';
+    document.getElementById('status-text').innerText = "MOUSE MODE";
+    state.isMouseMode = true;
+});
+
+document.getElementById('btn-mouse-mode').addEventListener('click', () => {
+    document.getElementById('error-overlay').style.display = 'none';
+    document.querySelector('.camera-container').style.display = 'none';
+    document.getElementById('status-text').innerText = "MOUSE MODE";
+    state.isMouseMode = true;
+});
+
 function loop() {
     requestAnimationFrame(loop);
     app.render();

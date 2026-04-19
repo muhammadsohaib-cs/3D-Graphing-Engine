@@ -9,11 +9,22 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/12.4.0/math.js"></script>
 </head>
 <body>
-    <div id="loader">
+    <div id="loader" style="display:none;">
         <div class="loader-content">
             <div class="spinner"></div>
             <div class="loader-text">INITIALIZING NEURAL CORE...</div>
             <div class="loader-sub">Loading MediaPipe Models</div>
+        </div>
+    </div>
+
+    <div id="camera-prompt-overlay">
+        <div class="prompt-content">
+            <h2>ENABLE NEURAL TRACKING?</h2>
+            <p>Do you want to enable the camera for hand tracking?<br>Selecting 'No' will load the engine without heavy neural models.</p>
+            <div class="prompt-actions">
+                <button id="btn-enable-cam" class="action-btn" style="margin-top: 0;">Enable Camera</button>
+                <button id="btn-disable-cam" class="action-btn outline" style="margin-top: 0;">No, Skip</button>
+            </div>
         </div>
     </div>
 
@@ -105,6 +116,13 @@
                 </div>
 
                 <div class="tool-section">
+                    <div class="section-label">AI 3D RECONSTRUCTION</div>
+                    <input type="file" id="ai-image-upload" accept="image/*" style="display:none;">
+                    <label for="ai-image-upload" class="action-btn" style="text-align: center; display: block; margin-top:0;">HF Auto-Chain 3D Extract</label>
+                    <div id="ai-status" style="font-size: 0.7rem; color: #888; margin-top: 8px; text-align: center; display:none;">Processing AI Model...</div>
+                </div>
+
+                <div class="tool-section">
                     <div class="section-label">PROPERTIES</div>
                     <div class="slider-row"><span>Size</span></div>
                     <input type="range" id="size-slider" min="0.5" max="5" step="0.1" value="1.0">
@@ -131,7 +149,8 @@
     {
         "imports": {
             "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
-            "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
+            "@gradio/client": "https://cdn.jsdelivr.net/npm/@gradio/client/dist/index.min.js"
         }
     }
     </script>

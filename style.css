@@ -18,6 +18,20 @@ body {
     color: var(--text-main);
 }
 
+/* --- PROMPT --- */
+#camera-prompt-overlay, #error-overlay {
+    position: fixed; inset: 0; z-index: 1000;
+    background: rgba(0, 0, 0, 0.85); display: flex; justify-content: center; align-items: center;
+    backdrop-filter: blur(5px);
+}
+.prompt-content, .error-content {
+    background: #111; border: 1px solid var(--border); padding: 40px; border-radius: 8px;
+    text-align: center; max-width: 400px; box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+}
+.prompt-content h2, .error-content h2 { margin-top: 0; font-size: 1.2rem; color: #fff; letter-spacing: 1px; }
+.prompt-content p, .error-content p { color: #888; font-size: 0.9rem; margin-bottom: 25px; line-height: 1.5; }
+.prompt-actions { display: flex; gap: 15px; }
+
 /* --- LOADER --- */
 #loader {
     position: fixed; inset: 0; z-index: 999;
@@ -155,6 +169,10 @@ input[type="range"] { width: 100%; accent-color: #fff; height: 2px; }
 .palette { display: flex; gap: 10px; margin-top: 15px; }
 .color-swatch { width: 24px; height: 24px; border-radius: 50%; cursor: pointer; border: 2px solid transparent; }
 .color-swatch.active { border-color: #fff; transform: scale(1.2); }
+
+/* AI RECONSTRUCTION */
+@keyframes pulse-ai { 0% { opacity: 0.5; color: #888; } 50% { opacity: 1; color: #00f2ff; text-shadow: 0 0 5px #00f2ff; } 100% { opacity: 0.5; color: #888; } }
+.ai-processing { animation: pulse-ai 1.5s infinite; font-family: var(--font-mono) !important; font-size: 0.7rem !important; }
 
 /* CAMERA */
 .camera-container {
